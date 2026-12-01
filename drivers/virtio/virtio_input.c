@@ -198,7 +198,7 @@ static int virtinput_init_vqs(struct virtio_input *vi)
 	struct virtqueue *vqs[2];
 	int err;
 
-	err = virtio_find_vqs(vi->vdev, 2, vqs, vqs_info, NULL);
+	err = devm_virtio_alloc_vqs(vi->vdev, 2, vqs, vqs_info, NULL);
 	if (err)
 		return err;
 	vi->evt = vqs[0];
@@ -245,10 +245,8 @@ static int virtinput_probe(struct virtio_device *vdev)
 		return err;
 
 	vi->idev = input_allocate_device();
-	if (!vi->idev) {
-		err = -ENOMEM;
-		goto err_input_alloc;
-	}
+	if (!vi->idev)
+		return -ENOMEM;
 	input_set_drvdata(vi->idev, vi);
 
 	size = virtinput_cfg_select(vi, VIRTIO_INPUT_CFG_ID_NAME, 0);
@@ -337,8 +335,6 @@ err_input_register:
 	virtio_reset_device(vdev);
 err_mt_init_slots:
 	input_free_device(vi->idev);
-err_input_alloc:
-	vdev->config->del_vqs(vdev);
 	return err;
 }
 
@@ -357,7 +353,6 @@ static void virtinput_remove(struct virtio_device *vdev)
 	input_unregister_device(vi->idev);
 	while (vi->sts && (buf = virtqueue_detach_unused_buf(vi->sts)) != NULL)
 		kfree(buf);
-	vdev->config->del_vqs(vdev);
 }
 
 #ifdef CONFIG_PM_SLEEP
