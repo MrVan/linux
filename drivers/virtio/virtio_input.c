@@ -232,7 +232,7 @@ static int virtinput_probe(struct virtio_device *vdev)
 	if (!virtio_has_feature(vdev, VIRTIO_F_VERSION_1))
 		return -ENODEV;
 
-	vi = kzalloc_obj(*vi);
+	vi = devm_kzalloc_obj(&vdev->dev, *vi);
 	if (!vi)
 		return -ENOMEM;
 
@@ -242,7 +242,7 @@ static int virtinput_probe(struct virtio_device *vdev)
 
 	err = virtinput_init_vqs(vi);
 	if (err)
-		goto err_init_vq;
+		return err;
 
 	vi->idev = input_allocate_device();
 	if (!vi->idev) {
@@ -339,8 +339,6 @@ err_mt_init_slots:
 	input_free_device(vi->idev);
 err_input_alloc:
 	vdev->config->del_vqs(vdev);
-err_init_vq:
-	kfree(vi);
 	return err;
 }
 
@@ -360,7 +358,6 @@ static void virtinput_remove(struct virtio_device *vdev)
 	while (vi->sts && (buf = virtqueue_detach_unused_buf(vi->sts)) != NULL)
 		kfree(buf);
 	vdev->config->del_vqs(vdev);
-	kfree(vi);
 }
 
 #ifdef CONFIG_PM_SLEEP
