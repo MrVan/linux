@@ -269,6 +269,52 @@ void virtio_reset_device(struct virtio_device *dev)
 }
 EXPORT_SYMBOL_GPL(virtio_reset_device);
 
+static void devm_virtio_del_vqs(void *data)
+{
+	struct virtio_device *vdev = data;
+
+	vdev->config->del_vqs(vdev);
+}
+
+/**
+ * devm_virtio_alloc_vqs - allocate virtqueues with managed cleanup
+ * @vdev: the virtio_device
+ * @nvqs: the number of virtqueues to find
+ * @vqs: on success, includes new virtqueues
+ * @vqs_info: array of virtqueue info structures
+ * @desc: optional irq affinity descriptor
+ *
+ * Managed variant of virtio_find_vqs(): the virtqueues are deleted
+ * automatically when the driver is unbound or when probing fails.
+ *
+ * The cleanup action is only registered once per device, so drivers that
+ * reallocate their virtqueues (for example from a restore callback) do not
+ * end up registering several deletion actions for the same device.
+ *
+ * The cleanup action may run after the driver has already deleted the
+ * virtqueues explicitly (for example from a freeze callback), so it relies
+ * on the transport's del_vqs() being a no-op when no virtqueues remain.
+ *
+ * Returns 0 on success or error status.
+ */
+int devm_virtio_alloc_vqs(struct virtio_device *vdev, unsigned int nvqs,
+			  struct virtqueue *vqs[],
+			  struct virtqueue_info vqs_info[],
+			  struct irq_affinity *desc)
+{
+	int err;
+
+	err = virtio_find_vqs(vdev, nvqs, vqs, vqs_info, desc);
+	if (err)
+		return err;
+
+	if (devm_is_action_added(&vdev->dev, devm_virtio_del_vqs, vdev))
+		return 0;
+
+	return devm_add_action_or_reset(&vdev->dev, devm_virtio_del_vqs, vdev);
+}
+EXPORT_SYMBOL_GPL(devm_virtio_alloc_vqs);
+
 static int virtio_dev_probe(struct device *_d)
 {
 	int err, i;
