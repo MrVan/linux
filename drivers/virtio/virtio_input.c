@@ -244,7 +244,7 @@ static int virtinput_probe(struct virtio_device *vdev)
 	if (err)
 		return err;
 
-	vi->idev = input_allocate_device();
+	vi->idev = devm_input_allocate_device(&vdev->dev);
 	if (!vi->idev)
 		return -ENOMEM;
 	input_set_drvdata(vi->idev, vi);
@@ -283,7 +283,6 @@ static int virtinput_probe(struct virtio_device *vdev)
 	if (size)
 		__set_bit(EV_REP, vi->idev->evbit);
 
-	vi->idev->dev.parent = &vdev->dev;
 	vi->idev->event = virtinput_status;
 
 	/* device -> kernel */
@@ -315,27 +314,23 @@ static int virtinput_probe(struct virtio_device *vdev)
 			nslots = input_abs_get_max(vi->idev, ABS_MT_SLOT) + 1;
 			err = input_mt_init_slots(vi->idev, nslots, 0);
 			if (err)
-				goto err_mt_init_slots;
+				return err;
 		}
 	}
 
 	virtio_device_ready(vdev);
 	vi->ready = true;
 	err = input_register_device(vi->idev);
-	if (err)
-		goto err_input_register;
+	if (err) {
+		spin_lock_irqsave(&vi->lock, flags);
+		vi->ready = false;
+		spin_unlock_irqrestore(&vi->lock, flags);
+		virtio_reset_device(vdev);
+		return err;
+	}
 
 	virtinput_fill_evt(vi);
 	return 0;
-
-err_input_register:
-	spin_lock_irqsave(&vi->lock, flags);
-	vi->ready = false;
-	spin_unlock_irqrestore(&vi->lock, flags);
-	virtio_reset_device(vdev);
-err_mt_init_slots:
-	input_free_device(vi->idev);
-	return err;
 }
 
 static void virtinput_remove(struct virtio_device *vdev)
