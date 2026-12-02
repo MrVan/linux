@@ -292,6 +292,7 @@ void vp_del_vqs(struct virtio_device *vdev)
 		}
 		vp_del_vq(vq, info);
 	}
+	vp_dev->admin_vq.info = NULL;
 	vp_dev->per_vq_vectors = false;
 
 	if (vp_dev->intx_enabled) {
