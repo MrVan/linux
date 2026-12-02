@@ -222,10 +222,21 @@ static void virtinput_fill_evt(struct virtio_input *vi)
 	spin_unlock_irqrestore(&vi->lock, flags);
 }
 
+static void virtinput_stop(struct virtio_input *vi)
+{
+	struct virtio_device *vdev = vi->vdev;
+	unsigned long flags;
+
+	spin_lock_irqsave(&vi->lock, flags);
+	vi->ready = false;
+	spin_unlock_irqrestore(&vi->lock, flags);
+
+	virtio_reset_device(vdev);
+}
+
 static int virtinput_probe(struct virtio_device *vdev)
 {
 	struct virtio_input *vi;
-	unsigned long flags;
 	size_t size;
 	int abs, err, nslots;
 
@@ -322,10 +333,7 @@ static int virtinput_probe(struct virtio_device *vdev)
 	vi->ready = true;
 	err = input_register_device(vi->idev);
 	if (err) {
-		spin_lock_irqsave(&vi->lock, flags);
-		vi->ready = false;
-		spin_unlock_irqrestore(&vi->lock, flags);
-		virtio_reset_device(vdev);
+		virtinput_stop(vi);
 		return err;
 	}
 
@@ -337,14 +345,9 @@ static void virtinput_remove(struct virtio_device *vdev)
 {
 	struct virtio_input *vi = vdev->priv;
 	void *buf;
-	unsigned long flags;
-
-	spin_lock_irqsave(&vi->lock, flags);
-	vi->ready = false;
-	spin_unlock_irqrestore(&vi->lock, flags);
 
 	/* Callbacks use vi->idev. */
-	virtio_reset_device(vdev);
+	virtinput_stop(vi);
 	input_unregister_device(vi->idev);
 	while (vi->sts && (buf = virtqueue_detach_unused_buf(vi->sts)) != NULL)
 		kfree(buf);
@@ -354,14 +357,9 @@ static void virtinput_remove(struct virtio_device *vdev)
 static int virtinput_freeze(struct virtio_device *vdev)
 {
 	struct virtio_input *vi = vdev->priv;
-	unsigned long flags;
 	void *buf;
 
-	spin_lock_irqsave(&vi->lock, flags);
-	vi->ready = false;
-	spin_unlock_irqrestore(&vi->lock, flags);
-
-	virtio_reset_device(vdev);
+	virtinput_stop(vi);
 	while (vi->sts && (buf = virtqueue_detach_unused_buf(vi->sts)) != NULL)
 		kfree(buf);
 	vdev->config->del_vqs(vdev);
