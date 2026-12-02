@@ -386,6 +386,7 @@ static int virtinput_freeze(struct virtio_device *vdev)
 static int virtinput_restore(struct virtio_device *vdev)
 {
 	struct virtio_input *vi = vdev->priv;
+	unsigned long flags;
 	int err;
 
 	err = virtinput_init_vqs(vi);
@@ -393,7 +394,9 @@ static int virtinput_restore(struct virtio_device *vdev)
 		return err;
 
 	virtio_device_ready(vdev);
+	spin_lock_irqsave(&vi->lock, flags);
 	vi->ready = true;
+	spin_unlock_irqrestore(&vi->lock, flags);
 	virtinput_fill_evt(vi);
 	return 0;
 }
