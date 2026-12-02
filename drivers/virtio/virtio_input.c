@@ -394,6 +394,7 @@ static const struct virtio_device_id id_table[] = {
 	{ VIRTIO_ID_INPUT, VIRTIO_DEV_ANY_ID },
 	{ 0 },
 };
+MODULE_DEVICE_TABLE(virtio, id_table);
 
 static struct virtio_driver virtio_input_driver = {
 	.driver.name         = KBUILD_MODNAME,
@@ -409,7 +410,6 @@ static struct virtio_driver virtio_input_driver = {
 };
 
 module_virtio_driver(virtio_input_driver);
-MODULE_DEVICE_TABLE(virtio, id_table);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Virtio input device driver");
