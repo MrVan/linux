@@ -91,6 +91,9 @@ struct virtio_mmio_device {
 
 	/* True if enable_irq_wake() succeeded for the shared IRQ. */
 	bool wake_irq_enabled;
+
+	/* True while the shared IRQ is requested by vm_find_vqs(). */
+	bool irq_requested;
 };
 
 /* Configuration interface */
@@ -341,15 +344,24 @@ static void vm_del_vqs(struct virtio_device *vdev)
 	struct virtqueue *vq, *n;
 	int irq = platform_get_irq(vm_dev->pdev, 0);
 
-	list_for_each_entry_safe(vq, n, &vdev->vqs, list)
-		vm_del_vq(vq);
-
-	if (vm_dev->wake_irq_enabled) {
-		disable_irq_wake(irq);
-		vm_dev->wake_irq_enabled = false;
+	/*
+	 * Free the IRQ before destroying the queues so vm_interrupt() can no
+	 * longer traverse a queue being freed. Only free it if this device
+	 * still owns it: del_vqs() may run again after the driver already
+	 * deleted the queues (e.g. from a freeze callback), and freeing an
+	 * already-free IRQ warns.
+	 */
+	if (vm_dev->irq_requested) {
+		if (vm_dev->wake_irq_enabled) {
+			disable_irq_wake(irq);
+			vm_dev->wake_irq_enabled = false;
+		}
+		free_irq(irq, vm_dev);
+		vm_dev->irq_requested = false;
 	}
 
-	free_irq(irq, vm_dev);
+	list_for_each_entry_safe(vq, n, &vdev->vqs, list)
+		vm_del_vq(vq);
 }
 
 static void vm_synchronize_cbs(struct virtio_device *vdev)
@@ -475,6 +487,7 @@ static int vm_find_vqs(struct virtio_device *vdev, unsigned int nvqs,
 			dev_name(&vdev->dev), vm_dev);
 	if (err)
 		return err;
+	vm_dev->irq_requested = true;
 
 	if (of_property_read_bool(vm_dev->pdev->dev.of_node, "wakeup-source") &&
 	    !enable_irq_wake(irq))
