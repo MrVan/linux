@@ -334,18 +334,104 @@ static void clk_test_round_set_get_rate(struct kunit *test)
 	clk_put(clk);
 }
 
+static void clk_test_scoped_enable(struct kunit *test)
+{
+	struct clk_dummy_context *ctx = test->priv;
+	struct clk_hw *hw = &ctx->hw;
+	struct clk *clk = clk_hw_get_clk(hw, NULL);
+	int ret;
+
+	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, clk);
+
+	ret = clk_prepare(clk);
+	KUNIT_EXPECT_EQ(test, ret, 0);
+	if (ret) {
+		clk_put(clk);
+		return;
+	}
+
+	{
+		ACQUIRE(clk_enable, clk_guard)(clk);
+
+		KUNIT_EXPECT_EQ(test, ACQUIRE_ERR(clk_enable, &clk_guard), 0);
+		KUNIT_EXPECT_TRUE(test, clk_hw_is_prepared(hw));
+		KUNIT_EXPECT_TRUE(test, clk_hw_is_enabled(hw));
+	}
+
+	KUNIT_EXPECT_TRUE(test, clk_hw_is_prepared(hw));
+	KUNIT_EXPECT_FALSE(test, clk_hw_is_enabled(hw));
+	clk_unprepare(clk);
+	clk_put(clk);
+}
+
+static void clk_test_scoped_prepare_enable(struct kunit *test)
+{
+	struct clk_dummy_context *ctx = test->priv;
+	struct clk_hw *hw = &ctx->hw;
+	struct clk *clk = clk_hw_get_clk(hw, NULL);
+
+	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, clk);
+
+	{
+		ACQUIRE(clk_prepare_enable, clk_guard)(clk);
+
+		KUNIT_EXPECT_EQ(test,
+				ACQUIRE_ERR(clk_prepare_enable, &clk_guard), 0);
+		KUNIT_EXPECT_TRUE(test, clk_hw_is_prepared(hw));
+		KUNIT_EXPECT_TRUE(test, clk_hw_is_enabled(hw));
+	}
+
+	KUNIT_EXPECT_FALSE(test, clk_hw_is_prepared(hw));
+	KUNIT_EXPECT_FALSE(test, clk_hw_is_enabled(hw));
+	clk_put(clk);
+}
+
+static void clk_test_scoped_optional(struct kunit *test)
+{
+	bool enable_entered = false;
+	bool prepare_enable_entered = false;
+	int enable_ret = 0;
+	int prepare_enable_ret = 0;
+
+	ACQUIRE(clk_enable, enable_guard)(NULL);
+	KUNIT_EXPECT_EQ(test, ACQUIRE_ERR(clk_enable, &enable_guard), 0);
+
+	ACQUIRE(clk_prepare_enable, prepare_enable_guard)(NULL);
+	KUNIT_EXPECT_EQ(test,
+			ACQUIRE_ERR(clk_prepare_enable, &prepare_enable_guard), 0);
+
+	scoped_cond_guard(clk_enable,
+			  enable_ret = ACQUIRE_ERR(clk_enable, &scope), NULL) {
+		enable_entered = true;
+	}
+
+	scoped_cond_guard(clk_prepare_enable,
+			  prepare_enable_ret = ACQUIRE_ERR(clk_prepare_enable, &scope),
+			  NULL) {
+		prepare_enable_entered = true;
+	}
+
+	KUNIT_EXPECT_EQ(test, enable_ret, 0);
+	KUNIT_EXPECT_EQ(test, prepare_enable_ret, 0);
+	KUNIT_EXPECT_TRUE(test, enable_entered);
+	KUNIT_EXPECT_TRUE(test, prepare_enable_entered);
+}
+
 static struct kunit_case clk_test_cases[] = {
 	KUNIT_CASE(clk_test_get_rate),
 	KUNIT_CASE(clk_test_set_get_rate),
 	KUNIT_CASE(clk_test_set_set_get_rate),
 	KUNIT_CASE(clk_test_round_set_get_rate),
+	KUNIT_CASE(clk_test_scoped_enable),
+	KUNIT_CASE(clk_test_scoped_prepare_enable),
+	KUNIT_CASE(clk_test_scoped_optional),
 	{}
 };
 
 /*
  * Test suite for a basic rate clock, without any parent.
  *
- * These tests exercise the rate API with simple scenarios
+ * These tests exercise the rate API and scoped clock acquisition.
  */
 static struct kunit_suite clk_test_suite = {
 	.name = "clk-test",
