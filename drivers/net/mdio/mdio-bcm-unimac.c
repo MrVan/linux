@@ -162,49 +162,44 @@ static int unimac_mdio_do_read(struct mii_bus *bus, int phy_id, int devad,
 	int ret;
 	u32 cmd;
 
-	ret = clk_prepare_enable(priv->clk);
-	if (ret)
-		return ret;
+	scoped_cond_guard(clk_prepare_enable, {
+		return ACQUIRE_ERR(clk_prepare_enable, &scope);
+	}, priv->clk) {
+		/* Prepare the read operation */
+		unimac_mdio_set_clause(priv, is_c45);
+		if (is_c45) {
+			ret = unimac_mdio_addr_c45(priv, phy_id, devad, reg);
+			if (ret)
+				return ret;
 
-	/* Prepare the read operation */
-	unimac_mdio_set_clause(priv, is_c45);
-	if (is_c45) {
-		ret = unimac_mdio_addr_c45(priv, phy_id, devad, reg);
+			cmd = MDIO_RD_C45 | (phy_id << MDIO_PMD_SHIFT) |
+				unimac_mdio_c45_devad(devad) |
+				(reg & MDIO_C45_REG_MASK);
+		} else {
+			cmd = MDIO_RD_C22 | (phy_id << MDIO_PMD_SHIFT) |
+				(reg << MDIO_REG_SHIFT);
+		}
+		unimac_mdio_writel(priv, cmd, MDIO_CMD);
+
+		/* Start MDIO transaction */
+		unimac_mdio_start(priv);
+
+		ret = unimac_mdio_wait(priv);
 		if (ret)
-			goto out;
+			return ret;
 
-		cmd = MDIO_RD_C45 | (phy_id << MDIO_PMD_SHIFT) |
-			unimac_mdio_c45_devad(devad) |
-			(reg & MDIO_C45_REG_MASK);
-	} else {
-		cmd = MDIO_RD_C22 | (phy_id << MDIO_PMD_SHIFT) |
-			(reg << MDIO_REG_SHIFT);
+		cmd = unimac_mdio_readl(priv, MDIO_CMD);
+
+		/* Some broken devices are known not to release the line during
+		 * turn-around, e.g: Broadcom BCM53125 external switches, so check for
+		 * that condition here and ignore the MDIO controller read failure
+		 * indication.
+		 */
+		if (!(bus->phy_ignore_ta_mask & 1 << phy_id) && (cmd & MDIO_READ_FAIL))
+			return -EIO;
+
+		return cmd & 0xffff;
 	}
-	unimac_mdio_writel(priv, cmd, MDIO_CMD);
-
-	/* Start MDIO transaction */
-	unimac_mdio_start(priv);
-
-	ret = unimac_mdio_wait(priv);
-	if (ret)
-		goto out;
-
-	cmd = unimac_mdio_readl(priv, MDIO_CMD);
-
-	/* Some broken devices are known not to release the line during
-	 * turn-around, e.g: Broadcom BCM53125 external switches, so check for
-	 * that condition here and ignore the MDIO controller read failure
-	 * indication.
-	 */
-	if (!(bus->phy_ignore_ta_mask & 1 << phy_id) && (cmd & MDIO_READ_FAIL)) {
-		ret = -EIO;
-		goto out;
-	}
-
-	ret = cmd & 0xffff;
-out:
-	clk_disable_unprepare(priv->clk);
-	return ret;
 }
 
 static int unimac_mdio_do_write(struct mii_bus *bus, int phy_id, int devad,
@@ -214,32 +209,28 @@ static int unimac_mdio_do_write(struct mii_bus *bus, int phy_id, int devad,
 	u32 cmd;
 	int ret;
 
-	ret = clk_prepare_enable(priv->clk);
-	if (ret)
-		return ret;
+	scoped_cond_guard(clk_prepare_enable, {
+		return ACQUIRE_ERR(clk_prepare_enable, &scope);
+	}, priv->clk) {
+		/* Prepare the write operation */
+		unimac_mdio_set_clause(priv, is_c45);
+		if (is_c45) {
+			ret = unimac_mdio_addr_c45(priv, phy_id, devad, reg);
+			if (ret)
+				return ret;
 
-	/* Prepare the write operation */
-	unimac_mdio_set_clause(priv, is_c45);
-	if (is_c45) {
-		ret = unimac_mdio_addr_c45(priv, phy_id, devad, reg);
-		if (ret)
-			goto out;
+			cmd = MDIO_WR_C45 | (phy_id << MDIO_PMD_SHIFT) |
+				unimac_mdio_c45_devad(devad) | (0xffff & val);
+		} else {
+			cmd = MDIO_WR_C22 | (phy_id << MDIO_PMD_SHIFT) |
+				(reg << MDIO_REG_SHIFT) | (0xffff & val);
+		}
+		unimac_mdio_writel(priv, cmd, MDIO_CMD);
 
-		cmd = MDIO_WR_C45 | (phy_id << MDIO_PMD_SHIFT) |
-			unimac_mdio_c45_devad(devad) | (0xffff & val);
-	} else {
-		cmd = MDIO_WR_C22 | (phy_id << MDIO_PMD_SHIFT) |
-			(reg << MDIO_REG_SHIFT) | (0xffff & val);
+		unimac_mdio_start(priv);
+
+		return unimac_mdio_wait(priv);
 	}
-	unimac_mdio_writel(priv, cmd, MDIO_CMD);
-
-	unimac_mdio_start(priv);
-
-	ret = unimac_mdio_wait(priv);
-out:
-	clk_disable_unprepare(priv->clk);
-
-	return ret;
 }
 
 static int unimac_mdio_read(struct mii_bus *bus, int phy_id, int reg)
@@ -315,39 +306,35 @@ static int unimac_mdio_clk_set(struct unimac_mdio_priv *priv)
 {
 	unsigned long rate;
 	u32 reg, div;
-	int ret;
 
 	/* Keep the hardware default values */
 	if (!priv->clk_freq)
 		return 0;
 
-	ret = clk_prepare_enable(priv->clk);
-	if (ret)
-		return ret;
+	scoped_cond_guard(clk_prepare_enable, {
+		return ACQUIRE_ERR(clk_prepare_enable, &scope);
+	}, priv->clk) {
+		rate = clk_get_rate(priv->clk);
+		if (!rate)
+			rate = 250000000;
 
-	rate = clk_get_rate(priv->clk);
-	if (!rate)
-		rate = 250000000;
+		div = (rate / (2 * priv->clk_freq)) - 1;
+		if (div & ~MDIO_CLK_DIV_MASK) {
+			dev_warn(priv->mii_bus->parent,
+				 "Ignoring MDIO clock frequency request: %d vs. rate: %ld\n",
+				 priv->clk_freq, rate);
+			return 0;
+		}
 
-	div = (rate / (2 * priv->clk_freq)) - 1;
-	if (div & ~MDIO_CLK_DIV_MASK) {
-		dev_warn(priv->mii_bus->parent,
-			 "Ignoring MDIO clock frequency request: %d vs. rate: %ld\n",
-			 priv->clk_freq, rate);
-		ret = 0;
-		goto out;
+		/* The MDIO clock is the reference clock (typically 250Mhz) divided by
+		 * 2 x (MDIO_CLK_DIV + 1)
+		 */
+		reg = unimac_mdio_readl(priv, MDIO_CFG);
+		reg &= ~(MDIO_CLK_DIV_MASK << MDIO_CLK_DIV_SHIFT);
+		reg |= div << MDIO_CLK_DIV_SHIFT;
+		unimac_mdio_writel(priv, reg, MDIO_CFG);
+		return 0;
 	}
-
-	/* The MDIO clock is the reference clock (typically 250Mhz) divided by
-	 * 2 x (MDIO_CLK_DIV + 1)
-	 */
-	reg = unimac_mdio_readl(priv, MDIO_CFG);
-	reg &= ~(MDIO_CLK_DIV_MASK << MDIO_CLK_DIV_SHIFT);
-	reg |= div << MDIO_CLK_DIV_SHIFT;
-	unimac_mdio_writel(priv, reg, MDIO_CFG);
-out:
-	clk_disable_unprepare(priv->clk);
-	return ret;
 }
 
 static int unimac_mdio_probe(struct platform_device *pdev)
