@@ -599,7 +599,8 @@ static ssize_t nwl_dsi_host_transfer(struct mipi_dsi_host *dsi_host,
 		xfer.cmd = ((u8 *)(msg->tx_buf))[0];
 	init_completion(&xfer.completed);
 
-	ret = clk_prepare_enable(dsi->rx_esc_clk);
+	ACQUIRE(clk_prepare_enable, clk_guard)(dsi->rx_esc_clk);
+	ret = ACQUIRE_ERR(clk_prepare_enable, &clk_guard);
 	if (ret < 0) {
 		DRM_DEV_ERROR(dsi->dev, "Failed to enable rx_esc clk: %zd\n",
 			      ret);
@@ -619,8 +620,6 @@ static ssize_t nwl_dsi_host_transfer(struct mipi_dsi_host *dsi_host,
 	} else {
 		ret = xfer.status;
 	}
-
-	clk_disable_unprepare(dsi->rx_esc_clk);
 
 	return ret;
 }
