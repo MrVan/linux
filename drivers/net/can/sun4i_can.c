@@ -312,20 +312,18 @@ static int sun4ican_get_berr_counter(const struct net_device *dev,
 	u32 errors;
 	int err;
 
-	err = clk_prepare_enable(priv->clk);
-	if (err) {
+	scoped_cond_guard(clk_prepare_enable, {
+		err = ACQUIRE_ERR(clk_prepare_enable, &scope);
 		netdev_err(dev, "could not enable clock\n");
 		return err;
+	}, priv->clk) {
+		errors = readl(priv->base + SUN4I_REG_ERRC_ADDR);
+
+		bec->txerr = errors & 0xFF;
+		bec->rxerr = (errors >> 16) & 0xFF;
+
+		return 0;
 	}
-
-	errors = readl(priv->base + SUN4I_REG_ERRC_ADDR);
-
-	bec->txerr = errors & 0xFF;
-	bec->rxerr = (errors >> 16) & 0xFF;
-
-	clk_disable_unprepare(priv->clk);
-
-	return 0;
 }
 
 static int sun4i_can_start(struct net_device *dev)
