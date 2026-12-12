@@ -307,12 +307,14 @@ static int nmk_gpio_get_dir(struct gpio_chip *chip, unsigned int offset)
 {
 	struct nmk_gpio_chip *nmk_chip = gpiochip_get_data(chip);
 	int dir;
+	int ret;
 
-	clk_enable(nmk_chip->clk);
+	ACQUIRE(clk_enable, clk_guard)(nmk_chip->clk);
+	ret = ACQUIRE_ERR(clk_enable, &clk_guard);
+	if (ret)
+		return ret;
 
 	dir = readl(nmk_chip->addr + NMK_GPIO_DIR) & BIT(offset);
-
-	clk_disable(nmk_chip->clk);
 
 	if (dir)
 		return GPIO_LINE_DIRECTION_OUT;
@@ -323,12 +325,14 @@ static int nmk_gpio_get_dir(struct gpio_chip *chip, unsigned int offset)
 static int nmk_gpio_make_input(struct gpio_chip *chip, unsigned int offset)
 {
 	struct nmk_gpio_chip *nmk_chip = gpiochip_get_data(chip);
+	int ret;
 
-	clk_enable(nmk_chip->clk);
+	ACQUIRE(clk_enable, clk_guard)(nmk_chip->clk);
+	ret = ACQUIRE_ERR(clk_enable, &clk_guard);
+	if (ret)
+		return ret;
 
 	writel(BIT(offset), nmk_chip->addr + NMK_GPIO_DIRC);
-
-	clk_disable(nmk_chip->clk);
 
 	return 0;
 }
@@ -337,12 +341,14 @@ static int nmk_gpio_get_input(struct gpio_chip *chip, unsigned int offset)
 {
 	struct nmk_gpio_chip *nmk_chip = gpiochip_get_data(chip);
 	int value;
+	int ret;
 
-	clk_enable(nmk_chip->clk);
+	ACQUIRE(clk_enable, clk_guard)(nmk_chip->clk);
+	ret = ACQUIRE_ERR(clk_enable, &clk_guard);
+	if (ret)
+		return ret;
 
 	value = !!(readl(nmk_chip->addr + NMK_GPIO_DAT) & BIT(offset));
-
-	clk_disable(nmk_chip->clk);
 
 	return value;
 }
@@ -351,12 +357,14 @@ static int nmk_gpio_set_output(struct gpio_chip *chip, unsigned int offset,
 			       int val)
 {
 	struct nmk_gpio_chip *nmk_chip = gpiochip_get_data(chip);
+	int ret;
 
-	clk_enable(nmk_chip->clk);
+	ACQUIRE(clk_enable, clk_guard)(nmk_chip->clk);
+	ret = ACQUIRE_ERR(clk_enable, &clk_guard);
+	if (ret)
+		return ret;
 
 	__nmk_gpio_set_output(nmk_chip, offset, val);
-
-	clk_disable(nmk_chip->clk);
 
 	return 0;
 }
@@ -365,12 +373,14 @@ static int nmk_gpio_make_output(struct gpio_chip *chip, unsigned int offset,
 				int val)
 {
 	struct nmk_gpio_chip *nmk_chip = gpiochip_get_data(chip);
+	int ret;
 
-	clk_enable(nmk_chip->clk);
+	ACQUIRE(clk_enable, clk_guard)(nmk_chip->clk);
+	ret = ACQUIRE_ERR(clk_enable, &clk_guard);
+	if (ret)
+		return ret;
 
 	__nmk_gpio_make_output(nmk_chip, offset, val);
-
-	clk_disable(nmk_chip->clk);
 
 	return 0;
 }
@@ -380,17 +390,19 @@ static int nmk_gpio_make_output(struct gpio_chip *chip, unsigned int offset,
 static int nmk_gpio_get_mode(struct nmk_gpio_chip *nmk_chip, int offset)
 {
 	u32 afunc, bfunc;
+	int ret;
 
 	/* We don't support modes. */
 	if (nmk_chip->is_mobileye_soc)
 		return NMK_GPIO_ALT_GPIO;
 
-	clk_enable(nmk_chip->clk);
+	ACQUIRE(clk_enable, clk_guard)(nmk_chip->clk);
+	ret = ACQUIRE_ERR(clk_enable, &clk_guard);
+	if (ret)
+		return ret;
 
 	afunc = readl(nmk_chip->addr + NMK_GPIO_AFSLA) & BIT(offset);
 	bfunc = readl(nmk_chip->addr + NMK_GPIO_AFSLB) & BIT(offset);
-
-	clk_disable(nmk_chip->clk);
 
 	return (afunc ? NMK_GPIO_ALT_A : 0) | (bfunc ? NMK_GPIO_ALT_B : 0);
 }
