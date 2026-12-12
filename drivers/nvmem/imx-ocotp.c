@@ -179,41 +179,39 @@ static int imx_ocotp_read(void *context, unsigned int offset,
 
 	buf = p;
 
-	ret = clk_prepare_enable(priv->clk);
-	if (ret < 0) {
+	scoped_cond_guard(clk_prepare_enable, {
+		ret = ACQUIRE_ERR(clk_prepare_enable, &scope);
 		mutex_unlock(&ocotp_mutex);
 		dev_err(priv->dev, "failed to prepare/enable ocotp clk\n");
 		kfree(p);
 		return ret;
+	}, priv->clk) {
+		ret = imx_ocotp_wait_for_busy(priv, 0);
+		if (ret < 0) {
+			dev_err(priv->dev, "timeout during read setup\n");
+			break;
+		}
+
+		for (i = index; i < (index + count); i++) {
+			*(u32 *)buf = readl(priv->base + IMX_OCOTP_OFFSET_B0W0 +
+				       i * IMX_OCOTP_OFFSET_PER_WORD);
+
+			/* 47.3.1.2
+			 * For "read locked" registers 0xBADABADA will be returned and
+			 * HW_OCOTP_CTRL[ERROR] will be set. It must be cleared by
+			 * software before any new write, read or reload access can be
+			 * issued
+			 */
+			if (*((u32 *)buf) == IMX_OCOTP_READ_LOCKED_VAL)
+				imx_ocotp_clr_err_if_set(priv);
+
+			buf += 4;
+		}
+
+		index = offset % 4;
+		memcpy(val, &p[index], bytes);
 	}
 
-	ret = imx_ocotp_wait_for_busy(priv, 0);
-	if (ret < 0) {
-		dev_err(priv->dev, "timeout during read setup\n");
-		goto read_end;
-	}
-
-	for (i = index; i < (index + count); i++) {
-		*(u32 *)buf = readl(priv->base + IMX_OCOTP_OFFSET_B0W0 +
-			       i * IMX_OCOTP_OFFSET_PER_WORD);
-
-		/* 47.3.1.2
-		 * For "read locked" registers 0xBADABADA will be returned and
-		 * HW_OCOTP_CTRL[ERROR] will be set. It must be cleared by
-		 * software before any new write, read or reload access can be
-		 * issued
-		 */
-		if (*((u32 *)buf) == IMX_OCOTP_READ_LOCKED_VAL)
-			imx_ocotp_clr_err_if_set(priv);
-
-		buf += 4;
-	}
-
-	index = offset % 4;
-	memcpy(val, &p[index], bytes);
-
-read_end:
-	clk_disable_unprepare(priv->clk);
 	mutex_unlock(&ocotp_mutex);
 
 	kfree(p);
