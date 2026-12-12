@@ -1769,15 +1769,12 @@ static int i2c_imx_xfer_atomic(struct i2c_adapter *adapter,
 	struct imx_i2c_struct *i2c_imx = i2c_get_adapdata(adapter);
 	int result;
 
-	result = clk_enable(i2c_imx->clk);
+	ACQUIRE(clk_enable, clk_guard)(i2c_imx->clk);
+	result = ACQUIRE_ERR(clk_enable, &clk_guard);
 	if (result)
 		return result;
 
-	result = i2c_imx_xfer_common(adapter, msgs, num, true);
-
-	clk_disable(i2c_imx->clk);
-
-	return result;
+	return i2c_imx_xfer_common(adapter, msgs, num, true);
 }
 
 /*
