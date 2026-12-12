@@ -163,14 +163,13 @@ static int snvs_rtc_read_time(struct device *dev, struct rtc_time *tm)
 	unsigned long time;
 	int ret;
 
-	ret = clk_enable(data->clk);
+	ACQUIRE(clk_enable, clk_guard)(data->clk);
+	ret = ACQUIRE_ERR(clk_enable, &clk_guard);
 	if (ret)
 		return ret;
 
 	time = rtc_read_lp_counter(data);
 	rtc_time64_to_tm(time, tm);
-
-	clk_disable(data->clk);
 
 	return 0;
 }
@@ -181,7 +180,8 @@ static int snvs_rtc_set_time(struct device *dev, struct rtc_time *tm)
 	unsigned long time = rtc_tm_to_time64(tm);
 	int ret;
 
-	ret = clk_enable(data->clk);
+	ACQUIRE(clk_enable, clk_guard)(data->clk);
+	ret = ACQUIRE_ERR(clk_enable, &clk_guard);
 	if (ret)
 		return ret;
 
@@ -197,8 +197,6 @@ static int snvs_rtc_set_time(struct device *dev, struct rtc_time *tm)
 	/* Enable RTC again */
 	ret = snvs_rtc_enable(data, true);
 
-	clk_disable(data->clk);
-
 	return ret;
 }
 
@@ -208,7 +206,8 @@ static int snvs_rtc_read_alarm(struct device *dev, struct rtc_wkalrm *alrm)
 	u32 lptar, lpsr;
 	int ret;
 
-	ret = clk_enable(data->clk);
+	ACQUIRE(clk_enable, clk_guard)(data->clk);
+	ret = ACQUIRE_ERR(clk_enable, &clk_guard);
 	if (ret)
 		return ret;
 
@@ -218,8 +217,6 @@ static int snvs_rtc_read_alarm(struct device *dev, struct rtc_wkalrm *alrm)
 	regmap_read(data->regmap, data->offset + SNVS_LPSR, &lpsr);
 	alrm->pending = (lpsr & SNVS_LPSR_LPTA) ? 1 : 0;
 
-	clk_disable(data->clk);
-
 	return 0;
 }
 
@@ -228,7 +225,8 @@ static int snvs_rtc_alarm_irq_enable(struct device *dev, unsigned int enable)
 	struct snvs_rtc_data *data = dev_get_drvdata(dev);
 	int ret;
 
-	ret = clk_enable(data->clk);
+	ACQUIRE(clk_enable, clk_guard)(data->clk);
+	ret = ACQUIRE_ERR(clk_enable, &clk_guard);
 	if (ret)
 		return ret;
 
@@ -237,8 +235,6 @@ static int snvs_rtc_alarm_irq_enable(struct device *dev, unsigned int enable)
 			   enable ? (SNVS_LPCR_LPTA_EN | SNVS_LPCR_LPWUI_EN) : 0);
 
 	ret = rtc_write_sync_lp(data);
-
-	clk_disable(data->clk);
 
 	return ret;
 }
@@ -249,20 +245,19 @@ static int snvs_rtc_set_alarm(struct device *dev, struct rtc_wkalrm *alrm)
 	unsigned long time = rtc_tm_to_time64(&alrm->time);
 	int ret;
 
-	ret = clk_enable(data->clk);
-	if (ret)
-		return ret;
+	scoped_cond_guard(clk_enable, {
+		return ACQUIRE_ERR(clk_enable, &scope);
+	}, data->clk) {
+		regmap_update_bits(data->regmap, data->offset + SNVS_LPCR,
+				   SNVS_LPCR_LPTA_EN, 0);
+		ret = rtc_write_sync_lp(data);
+		if (ret)
+			return ret;
+		regmap_write(data->regmap, data->offset + SNVS_LPTAR, time);
 
-	regmap_update_bits(data->regmap, data->offset + SNVS_LPCR, SNVS_LPCR_LPTA_EN, 0);
-	ret = rtc_write_sync_lp(data);
-	if (ret)
-		return ret;
-	regmap_write(data->regmap, data->offset + SNVS_LPTAR, time);
-
-	/* Clear alarm interrupt status bit */
-	regmap_write(data->regmap, data->offset + SNVS_LPSR, SNVS_LPSR_LPTA);
-
-	clk_disable(data->clk);
+		/* Clear alarm interrupt status bit */
+		regmap_write(data->regmap, data->offset + SNVS_LPSR, SNVS_LPSR_LPTA);
+	}
 
 	return snvs_rtc_alarm_irq_enable(dev, alrm->enabled);
 }
