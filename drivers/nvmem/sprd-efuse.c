@@ -306,28 +306,25 @@ static int sprd_efuse_read(void *context, u32 offset, void *val, size_t bytes)
 	if (ret)
 		return ret;
 
-	ret = clk_prepare_enable(efuse->clk);
-	if (ret)
-		goto unlock;
+	scoped_cond_guard(clk_prepare_enable,
+			  ret = ACQUIRE_ERR(clk_prepare_enable, &scope),
+			  efuse->clk) {
+		while (bytes) {
+			size_t avail = SPRD_EFUSE_BLOCK_WIDTH - blk_offset / BITS_PER_BYTE;
+			size_t count = min(bytes, avail);
 
-	while (bytes) {
-		size_t avail = SPRD_EFUSE_BLOCK_WIDTH - blk_offset / BITS_PER_BYTE;
-		size_t count = min(bytes, avail);
+			ret = sprd_efuse_raw_read(efuse, index++, &data, blk_double);
+			if (ret)
+				break;
 
-		ret = sprd_efuse_raw_read(efuse, index++, &data, blk_double);
-		if (ret)
-			break;
-
-		data >>= blk_offset;
-		memcpy(buf, &data, count);
-		buf += count;
-		bytes -= count;
-		blk_offset = 0;
+			data >>= blk_offset;
+			memcpy(buf, &data, count);
+			buf += count;
+			bytes -= count;
+			blk_offset = 0;
+		}
 	}
 
-	clk_disable_unprepare(efuse->clk);
-
-unlock:
 	sprd_efuse_unlock(efuse);
 	return ret;
 }
@@ -343,28 +340,25 @@ static int sprd_efuse_write(void *context, u32 offset, void *val, size_t bytes)
 	if (ret)
 		return ret;
 
-	ret = clk_prepare_enable(efuse->clk);
-	if (ret)
-		goto unlock;
+	scoped_cond_guard(clk_prepare_enable,
+			  ret = ACQUIRE_ERR(clk_prepare_enable, &scope),
+			  efuse->clk) {
+		/*
+		 * If the writing bytes are equal with the block width, which means the
+		 * whole block will be programmed. For this case, we should not allow
+		 * this block to be programmed again by locking this block.
+		 *
+		 * If the block was programmed partially, we should allow this block to
+		 * be programmed again.
+		 */
+		if (bytes < SPRD_EFUSE_BLOCK_WIDTH)
+			lock = false;
+		else
+			lock = true;
 
-	/*
-	 * If the writing bytes are equal with the block width, which means the
-	 * whole block will be programmed. For this case, we should not allow
-	 * this block to be programmed again by locking this block.
-	 *
-	 * If the block was programmed partially, we should allow this block to
-	 * be programmed again.
-	 */
-	if (bytes < SPRD_EFUSE_BLOCK_WIDTH)
-		lock = false;
-	else
-		lock = true;
+		ret = sprd_efuse_raw_prog(efuse, offset, blk_double, lock, val);
+	}
 
-	ret = sprd_efuse_raw_prog(efuse, offset, blk_double, lock, val);
-
-	clk_disable_unprepare(efuse->clk);
-
-unlock:
 	sprd_efuse_unlock(efuse);
 	return ret;
 }
