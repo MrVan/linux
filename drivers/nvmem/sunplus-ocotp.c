@@ -121,7 +121,8 @@ static int sp_ocotp_read(void *priv, unsigned int offset, void *value, size_t by
 	char val[4];
 	int ret;
 
-	ret = clk_enable(otp->clk);
+	ACQUIRE(clk_enable, clk_guard)(otp->clk);
+	ret = ACQUIRE_ERR(clk_enable, &clk_guard);
 	if (ret)
 		return ret;
 
@@ -130,14 +131,11 @@ static int sp_ocotp_read(void *priv, unsigned int offset, void *value, size_t by
 		ret = sp_otp_read_real(otp, addr, val);
 		if (ret < 0) {
 			dev_err(otp->dev, "OTP read fail:%d at %d", ret, addr);
-			goto disable_clk;
+			return ret;
 		}
 
 		*buf++ = *val;
 	}
-
-disable_clk:
-	clk_disable(otp->clk);
 
 	return ret;
 }
