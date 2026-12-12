@@ -63,7 +63,8 @@ static int mxs_ocotp_read(void *context, unsigned int offset,
 	u32 *buf = val;
 	int ret;
 
-	ret = clk_enable(otp->clk);
+	ACQUIRE(clk_enable, clk_guard)(otp->clk);
+	ret = ACQUIRE_ERR(clk_enable, &clk_guard);
 	if (ret)
 		return ret;
 
@@ -71,7 +72,7 @@ static int mxs_ocotp_read(void *context, unsigned int offset,
 
 	ret = mxs_ocotp_wait(otp);
 	if (ret)
-		goto disable_clk;
+		return ret;
 
 	/* open OCOTP banks for read */
 	writel(BM_OCOTP_CTRL_RD_BANK_OPEN, otp->base + STMP_OFFSET_REG_SET);
@@ -80,27 +81,22 @@ static int mxs_ocotp_read(void *context, unsigned int offset,
 	udelay(1);
 
 	ret = mxs_ocotp_wait(otp);
-	if (ret)
-		goto close_banks;
+	if (!ret) {
+		while (bytes) {
+			if (offset < OCOTP_DATA_OFFSET || offset % 16) {
+				/* fill up non-data register */
+				*buf++ = 0;
+			} else {
+				*buf++ = readl(otp->base + offset);
+			}
 
-	while (bytes) {
-		if ((offset < OCOTP_DATA_OFFSET) || (offset % 16)) {
-			/* fill up non-data register */
-			*buf++ = 0;
-		} else {
-			*buf++ = readl(otp->base + offset);
+			bytes -= 4;
+			offset += 4;
 		}
-
-		bytes -= 4;
-		offset += 4;
 	}
 
-close_banks:
 	/* close banks for power saving */
 	writel(BM_OCOTP_CTRL_RD_BANK_OPEN, otp->base + STMP_OFFSET_REG_CLR);
-
-disable_clk:
-	clk_disable(otp->clk);
 
 	return ret;
 }
