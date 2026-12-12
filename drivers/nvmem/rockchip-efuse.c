@@ -59,7 +59,8 @@ static int rockchip_rk3288_efuse_read(void *context, unsigned int offset,
 	u8 *buf = val;
 	int ret;
 
-	ret = clk_prepare_enable(efuse->clk);
+	ACQUIRE(clk_prepare_enable, clk_guard)(efuse->clk);
+	ret = ACQUIRE_ERR(clk_prepare_enable, &clk_guard);
 	if (ret < 0) {
 		dev_err(efuse->dev, "failed to prepare/enable efuse clk\n");
 		return ret;
@@ -87,8 +88,6 @@ static int rockchip_rk3288_efuse_read(void *context, unsigned int offset,
 	/* Switch to standby mode */
 	writel(RK3288_PGENB | RK3288_CSB, efuse->base + REG_EFUSE_CTRL);
 
-	clk_disable_unprepare(efuse->clk);
-
 	return 0;
 }
 
@@ -98,10 +97,10 @@ static int rockchip_rk3328_efuse_read(void *context, unsigned int offset,
 	struct rockchip_efuse_chip *efuse = context;
 	unsigned int addr_start, addr_end, addr_offset, addr_len;
 	u32 out_value, status;
-	u8 *buf;
 	int ret, i = 0;
 
-	ret = clk_prepare_enable(efuse->clk);
+	ACQUIRE(clk_prepare_enable, clk_guard)(efuse->clk);
+	ret = ACQUIRE_ERR(clk_prepare_enable, &clk_guard);
 	if (ret < 0) {
 		dev_err(efuse->dev, "failed to prepare/enable efuse clk\n");
 		return ret;
@@ -114,12 +113,10 @@ static int rockchip_rk3328_efuse_read(void *context, unsigned int offset,
 	addr_offset = offset % RK3399_NBYTES;
 	addr_len = addr_end - addr_start;
 
-	buf = kzalloc(array3_size(addr_len, RK3399_NBYTES, sizeof(*buf)),
-		      GFP_KERNEL);
-	if (!buf) {
-		ret = -ENOMEM;
-		goto nomem;
-	}
+	u8 *buf __free(kfree) = kzalloc(array3_size(addr_len, RK3399_NBYTES,
+						  sizeof(*buf)), GFP_KERNEL);
+	if (!buf)
+		return -ENOMEM;
 
 	while (addr_len--) {
 		writel(RK3328_AUTO_RD | RK3328_AUTO_ENB |
@@ -127,10 +124,8 @@ static int rockchip_rk3328_efuse_read(void *context, unsigned int offset,
 		       efuse->base + RK3328_AUTO_CTRL);
 		udelay(4);
 		status = readl(efuse->base + RK3328_INT_STATUS);
-		if (!(status & RK3328_INT_FINISH)) {
-			ret = -EIO;
-			goto err;
-		}
+		if (!(status & RK3328_INT_FINISH))
+			return -EIO;
 		out_value = readl(efuse->base + RK3328_DOUT);
 		writel(RK3328_INT_FINISH, efuse->base + RK3328_INT_STATUS);
 
@@ -139,11 +134,6 @@ static int rockchip_rk3328_efuse_read(void *context, unsigned int offset,
 	}
 
 	memcpy(val, buf + addr_offset, bytes);
-err:
-	kfree(buf);
-nomem:
-	clk_disable_unprepare(efuse->clk);
-
 	return ret;
 }
 
@@ -156,7 +146,8 @@ static int rockchip_rk3399_efuse_read(void *context, unsigned int offset,
 	u8 *buf;
 	int ret, i = 0;
 
-	ret = clk_prepare_enable(efuse->clk);
+	ACQUIRE(clk_prepare_enable, clk_guard)(efuse->clk);
+	ret = ACQUIRE_ERR(clk_prepare_enable, &clk_guard);
 	if (ret < 0) {
 		dev_err(efuse->dev, "failed to prepare/enable efuse clk\n");
 		return ret;
@@ -169,10 +160,8 @@ static int rockchip_rk3399_efuse_read(void *context, unsigned int offset,
 
 	buf = kzalloc(array3_size(addr_len, RK3399_NBYTES, sizeof(*buf)),
 		      GFP_KERNEL);
-	if (!buf) {
-		clk_disable_unprepare(efuse->clk);
+	if (!buf)
 		return -ENOMEM;
-	}
 
 	writel(RK3399_LOAD | RK3399_PGENB | RK3399_STROBSFTSEL | RK3399_RSB,
 	       efuse->base + REG_EFUSE_CTRL);
@@ -197,8 +186,6 @@ static int rockchip_rk3399_efuse_read(void *context, unsigned int offset,
 	memcpy(val, buf + addr_offset, bytes);
 
 	kfree(buf);
-
-	clk_disable_unprepare(efuse->clk);
 
 	return 0;
 }
