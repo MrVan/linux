@@ -915,14 +915,14 @@ static int bxcan_get_berr_counter(const struct net_device *ndev,
 	u32 esr;
 	int err;
 
-	err = clk_prepare_enable(priv->clk);
+	ACQUIRE(clk_prepare_enable, clk_guard)(priv->clk);
+	err = ACQUIRE_ERR(clk_prepare_enable, &clk_guard);
 	if (err)
 		return err;
 
 	esr = readl(&regs->esr);
 	bec->txerr = FIELD_GET(BXCAN_ESR_TEC_MASK, esr);
 	bec->rxerr = FIELD_GET(BXCAN_ESR_REC_MASK, esr);
-	clk_disable_unprepare(priv->clk);
 	return 0;
 }
 
