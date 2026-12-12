@@ -36,7 +36,8 @@ static int imx_iim_read(void *context, unsigned int offset,
 	int i, ret;
 	u8 *buf8 = buf;
 
-	ret = clk_prepare_enable(iim->clk);
+	ACQUIRE(clk_prepare_enable, clk_guard)(iim->clk);
+	ret = ACQUIRE_ERR(clk_prepare_enable, &clk_guard);
 	if (ret)
 		return ret;
 
@@ -46,8 +47,6 @@ static int imx_iim_read(void *context, unsigned int offset,
 
 		*buf8++ = readl(iim->base + IIM_BANK_BASE(bank) + reg * 4);
 	}
-
-	clk_disable_unprepare(iim->clk);
 
 	return 0;
 }
