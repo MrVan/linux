@@ -244,36 +244,34 @@ static int stm32_pwm_read_waveform(struct pwm_chip *chip,
 	unsigned int ch = pwm->hwpwm;
 	int ret;
 
-	ret = clk_enable(priv->clk);
+	ACQUIRE(clk_enable, clk_guard)(priv->clk);
+	ret = ACQUIRE_ERR(clk_enable, &clk_guard);
 	if (ret)
 		return ret;
 
 	ret = regmap_read(priv->regmap, TIM_CCER, &wfhw->ccer);
 	if (ret)
-		goto out;
+		return ret;
 
 	if (wfhw->ccer & TIM_CCER_CCxE(ch + 1)) {
 		ret = regmap_read(priv->regmap, TIM_PSC, &wfhw->psc);
 		if (ret)
-			goto out;
+			return ret;
 
 		ret = regmap_read(priv->regmap, TIM_ARR, &wfhw->arr);
 		if (ret)
-			goto out;
+			return ret;
 
 		if (wfhw->arr == U32_MAX)
 			wfhw->arr -= 1;
 
 		ret = regmap_read(priv->regmap, TIM_CCRx(ch + 1), &wfhw->ccr);
 		if (ret)
-			goto out;
+			return ret;
 
 		if (wfhw->ccr > wfhw->arr + 1)
 			wfhw->ccr = wfhw->arr + 1;
 	}
-
-out:
-	clk_disable(priv->clk);
 
 	return ret;
 }
